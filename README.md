@@ -12,11 +12,30 @@ npm start -- sample ./sample.json
 npm start -- run ./sample.json ./output.json
 npm start -- replay ./output.json
 npm start -- fit ./sample.json ./fit.json
+npm start -- update ./sample.json ./update-request.json ./proposal.json
 npm test
 npm run acceptance
 ```
 
 `npm start -- help` 可查看全部入口。 `route` 查询某步某个源格的目标格及出界权重。 `regions` 可以细分网格、核查区域质量并查找连通的落冰风险区。 `windows` 汇总多个时间窗的沉积量。 `source` 用转置还原指定落冰区域或站点所受的初始及输入贡献。 `compare` 支持给定两套温湿偏移，`ensemble` 支持多个参数成员及按相同成员比较。 `assess` 按时间、空间或预报值区间核对读数。 `holdout` 隔开时空范围实质重叠的站点组后进行校准和独立权重核对。 `batch` 按优先级处理多场天气，在同一数值数组额度下保留完整结果或摘要。
+
+### 发布窗更新算子
+
+`update` 处理“已发布时段承诺必须保留、未发布入流和两层温度参数才能调整”的滚动更新。更新规程登记发布步 `publishStep`、可编辑的（格、相态、时间片）入流及其绝对量上下界、本次新增/减少合计额度与每步额度、参与更新的站点集合，以及可调整的 `warm`/`freeze`（可选 `moisture`）参数边界和其生效步 `controlStep`。
+
+- 已发布时段（`step < publishStep`）的入流不会出现在可编辑清单中，物理上无法修改；参数通过分时段控制日程锁定，已发布步保持基线参数，未发布步才采用候选值。
+- 所有参与站点在同一组共享入流变量与同一组参数上做一次联合约束最小二乘，不把各站各自拟合的局部修正相加。两个只能经由同一上游入流解释的站点会在联合雅可比里互相约束，新增/减少额度只分配一次。
+- 可行域为元素上下界、每步正/负部额度、全程正/负部总额度的交集，用分层水平线投影一次性求最近点，保号且零增量恒可行；无可行解的规程在登记时即被拒绝，求解过程不会为降低误差在任一时段虚增超量。
+- 提案附带灵敏度归因，把每个站点的灵敏度拆成可调入流（`adjustable`）、已发布过去入流（`fixedPast`）、未开放入流（`fixedOther`）和起始场（`initial`），用于看清高灵敏值究竟对应可改变的入口还是已固定的过去物质。
+- 候选 `winter-update` 先供审核；`update-accept` 复核守恒、可行域与额度后冻结为带链头的接受记录；`update-replay` 从原场和提案中的真实绝对变更独立复算各站预测、留空（`blanks`）与出界（`outside`）。
+- 另一站点补报时，若站点集合或窗口改变，合同指纹不同，`update-invalidate` 把旧提案显式标记为 `invalidated`，但其数值与链头保留；续报在已接受更新后的场景上叠加，不能回头偷改旧前件。预算用满且仍有残差时，提案的 `assessment` 说明哪些站点的偏差尚无法核定。
+
+```sh
+npm start -- update ./sample.json ./update-request.json ./proposal.json
+npm start -- update-accept ./sample.json ./update-request.json ./proposal.json
+npm start -- update-replay ./sample.json ./proposal.json
+npm start -- update-invalidate ./sample.json ./new-request.json ./proposal.json
+```
 
 ## 数值约定
 

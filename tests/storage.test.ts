@@ -103,3 +103,45 @@ test('真实命令行支持输入制品、错误退出以及诊断与续算',asy
     return /制品类型/.test(String(error));
   });
 });
+
+test('发布窗更新命令行产出候选、接受并独立复算，补报可标记失效',async t=>{
+  const path=await scratch(t);
+  const cli=(...args:string[])=>exec(process.execPath,['dist/src/cli.js',...args]);
+  await cli('sample',path('input.json'));
+  const input=JSON.parse(await readFile(path('input.json'),'utf8'));
+  const request={label:'命令行更新',publishStep:4,controlStep:4,entries:[] as any[],
+    addQuota:10,removeQuota:10,stations:['坡西雨量','坡东冻雨'],
+    controls:[{name:'warm',low:-4,high:4},{name:'freeze',low:-4,high:4}],
+    rules:{rounds:3,epsilon:.001,lineTrials:12}};
+  for(let step=4;step<input.steps.length;step++)
+    for(let cell=0;cell<input.grid.x.length-1;cell++)
+      for(let phase=0;phase<3;phase++){
+        const v=input.steps[step].injection[cell*3+phase];
+        request.entries.push({step,cell,phase,low:0,high:v*5+1});
+      }
+  await writeDocument(path('request.json'),request);
+  const candidate=JSON.parse((await cli('update',path('input.json'),path('request.json'),
+    path('proposal.json'))).stdout);
+  assert.equal(candidate.status,'candidate');
+  assert.ok(candidate.feasible&&candidate.balanced);
+  assert.ok(candidate.assessment.length>0);
+  const accepted=JSON.parse((await cli('update-accept',path('input.json'),path('request.json'),
+    path('proposal.json'))).stdout);
+  assert.equal(accepted.status,'accepted');
+  assert.ok(accepted.head);
+  const replay=JSON.parse((await cli('update-replay',path('input.json'),path('proposal.json'))).stdout);
+  assert.ok(replay.consistent&&replay.balanced);
+  assert.deepEqual(replay.outside,[]);
+  // 补报新站点后标记旧提案失效。
+  const nextRequest={...request,stations:['坡西雨量','坡东冻雨','中段混合']};
+  await writeDocument(path('request2.json'),nextRequest);
+  const invalid=JSON.parse((await cli('update-invalidate',path('input.json'),path('request2.json'),
+    path('proposal.json'))).stdout);
+  assert.equal(invalid.status,'invalidated');
+  assert.equal(invalid.preservedHead,accepted.head);
+  // 已发布时段不能登记可编辑条目。
+  const bad={...request,entries:[{step:0,cell:0,phase:0,low:0,high:1}]};
+  await writeDocument(path('bad.json'),bad);
+  await assert.rejects(cli('update',path('input.json'),path('bad.json'),path('bad-out.json')),
+    /已发布时段/);
+});

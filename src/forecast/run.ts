@@ -5,6 +5,7 @@ import { Observer, type Match } from '../sensors/footprint.js';
 import { Advance, sumInPlace, type LedgerRow } from './advance.js';
 import { fullBudget, layout, sections, type Budget } from './budget.js';
 import type { Scenario } from './input.js';
+import { controlsAt } from './input.js';
 
 export interface StepAdjoint {
   injection:Float64Array; fallout:Float64Array; surface:Float64Array; aloft:Float64Array; humidity:Float64Array;
@@ -65,7 +66,7 @@ export function forecast(task:Scenario,seed:ObjectiveSeed={}):Forecast {
   const step=(value:Float64Array,t:number)=>{
     const route=routeFor(task,t,plan);
     maxRoute=Math.max(maxRoute,route.bytes);
-    const operator = new Advance(task.steps[t],task.controls);
+    const operator = new Advance(task.steps[t],controlsAt(task,t));
     evaluations++;
     return {route,operator,parts:operator.run(value,route,t)};
   };

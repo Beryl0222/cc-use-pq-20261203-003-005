@@ -21,8 +21,12 @@ import { ensemble,members,paired } from './sensors/uncertainty.js';
 import { byRegion,byValue,readBands,readGroups } from './sensors/verify.js';
 import { readRules } from './fit/calibrate.js';
 import { continueFit,persistFit,resumeFrom } from './storage/training.js';
-import { canonical,parseFile,writeFile } from './storage/files.js';
+import { canonical,pack,parseFile,writeFile } from './storage/files.js';
 import { brief,output,reproduce,saveRun } from './storage/runs.js';
+import { buildProposal,acceptProposal,recomputeProposal,loadAnyProposal,
+  saveProposal,saveAcceptance,loadAcceptance,scenarioFromProposal,
+  updateContract,checkContinuation,invalidate } from './update/proposal.js';
+import { readRequest } from './update/request.js';
 
 const operators={
   async batch(args:string[]) {
@@ -157,6 +161,58 @@ const operators={
     await writeFile(args[1],output);
     return {file:args[1],areaCells:mesh.size,total:total(found.mass)};
   },
+  async update(args:string[]) {
+    count(args,3,4);
+    const task=scenario(await parseFile(args[0]));
+    const request=await parseFile(args[1]);
+    const {proposal}=buildProposal(task,request);
+    const digest=await saveProposal(args[2],proposal);
+    const summary={file:args[2],digest,status:proposal.status,solver:proposal.solverStatus,
+      feasible:proposal.feasible,balanced:proposal.balanced,assessment:proposal.assessment,
+      budgetSaturated:proposal.budgetSaturated,unresolved:proposal.unresolved,
+      loss:proposal.loss,addUsed:proposal.addUsed,removeUsed:proposal.removeUsed,
+      budgetRemaining:proposal.budgetRemaining};
+    if(args[3]) {
+      // 可选：传入既有接受记录，做续报前件核对（不改写旧记录）。
+      const previous=await loadAcceptance(args[3]);
+      return {...summary,continuation:checkContinuation(previous,proposal.contract)};
+    }
+    return {...summary,audit:proposal.auditSummary,
+      stations:proposal.stations.map(s=>({key:s.key,state:s.state,
+        prediction:s.prediction,residual:s.residual}))};
+  },
+  async 'update-accept'(args:string[]) {
+    count(args,3);
+    const task=scenario(await parseFile(args[0]));
+    const request=await parseFile(args[1]);
+    const candidatePath=args[2];
+    const {proposal}=await loadAnyProposal(candidatePath);
+    const accepted=acceptProposal(task,request,proposal);
+    const digest=await saveAcceptance(candidatePath,accepted);
+    return {file:candidatePath,digest,status:accepted.status,head:accepted.head,
+      feasible:accepted.feasible,balanced:accepted.balanced,
+      addUsed:accepted.addUsed,removeUsed:accepted.removeUsed};
+  },
+  async 'update-replay'(args:string[]) {
+    count(args,2);
+    const base=scenario(await parseFile(args[0]));
+    const {proposal,envelope}=await loadAnyProposal(args[1]);
+    const source=scenarioFromProposal(base,proposal);
+    const report=recomputeProposal(source,proposal);
+    return {...report,envelope,contract:proposal.contract,status:proposal.status,
+      head:proposal.head,invalidatedBy:proposal.invalidatedBy};
+  },
+  async 'update-invalidate'(args:string[]) {
+    count(args,3,4);
+    const task=scenario(await parseFile(args[0]));
+    const {proposal,envelope}=await loadAnyProposal(args[2]);
+    const nextRequest=readRequest(await parseFile(args[1]),task);
+    const contract=updateContract(task,nextRequest);
+    const marked=invalidate(proposal,contract);
+    await writeFile(args[2],pack(envelope,marked));
+    return {file:args[2],envelope,status:marked.status,
+      invalidatedBy:marked.invalidatedBy,preservedHead:marked.head};
+  },
 };
 function count(args:string[],low:number,high=low) {
   need(args.length>=low&&args.length<=high,'参数数量不符，可用 help 查阅');
@@ -185,6 +241,10 @@ export async function main(argv:string[]) {
         'ensemble INPUT REQUEST                  多个参数成员及成对比较',
         'assess INPUT REQUEST                    独立观测差异统计',
         'mosaic INPUT OUTPUT                     整合观测网格',
+        'update INPUT REQUEST OUTPUT [ACCEPTED]   按发布窗求联合更新候选',
+        'update-accept INPUT REQUEST CANDIDATE    审核接受候选并冻结链头',
+        'update-replay INPUT PROPOSAL             由原场与真实变更独立复算',
+        'update-invalidate INPUT REQUEST OUT [ACC] 标记被新站点材料失效的提案',
       ].join('\n'));
       return 0;
     }

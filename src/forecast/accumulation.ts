@@ -4,6 +4,7 @@ import {PHASES} from '../grid/transport.js';
 import {Advance,sumInPlace} from './advance.js';
 import {layout} from './budget.js';
 import type {Scenario} from './input.js';
+import {controlsAt} from './input.js';
 import {region} from './quality.js';
 import {routeFor} from './run.js';
 
@@ -34,7 +35,7 @@ export function accumulate(task:Scenario,windows:Window[]) {
   let field=task.initial;
   for(const [t,f] of task.steps.entries()) {
     const route=routeFor(task,t,plan);
-    const next=new Advance(f,task.controls).run(field,route,t);
+    const next=new Advance(f,controlsAt(task,t)).run(field,route,t);
     field=next.airborne;
     for(let i=0;i<windows.length;i++) {
       const spec=windows[i],row=states[i];

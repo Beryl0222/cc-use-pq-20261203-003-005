@@ -22,8 +22,12 @@ export interface Scenario {
   steps:Forcing[];
   stations:Station[];
   controls:Controls;
+  /** 可选的分时段控制日程；未列出的步沿用 controls 基线。用于已发布参数承诺。 */
+  controlSchedule?:ControlSchedule;
   options:Options;
 }
+export interface SchedulePoint { step:number; controls:Controls }
+export type ControlSchedule = SchedulePoint[];
 
 const controlNames = ['warm','freeze','moisture'] as const;
 export function controls(raw:unknown):Controls {
@@ -63,19 +67,44 @@ function forcing(raw:unknown,m:Mesh):Forcing {
 }
 
 export function scenario(raw:unknown):Scenario {
-  const d=object(raw,['label','grid','mass','steps','stations'],['controls','options']);
+  const d=object(raw,['label','grid','mass','steps','stations'],['controls','options','controlSchedule']);
   const geometry=object(d.grid,['x','y']);
   const mesh=new Mesh(geometry.x,geometry.y);
   const steps=list(d.steps,'天气步',1,200,(s)=>forcing(s,mesh));
   return {
     label:text(d.label,'运行编号'),mesh,initial:vector(d.mass,'起始量',mesh.size*PHASES,0,1e8),
     steps,stations:readStations(d.stations,steps.length),
-    controls:controls(d.controls??{}),options:parsingOptions(d.options??{}),
+    controls:controls(d.controls??{}),
+    controlSchedule:d.controlSchedule===undefined?undefined:readSchedule(d.controlSchedule,steps.length),
+    options:parsingOptions(d.options??{}),
   };
 }
 
+/** 每个日程点自其 step 起生效，直到下一个点之前；step 之前沿用基线 controls。 */
+export function readSchedule(raw:unknown,steps:number):ControlSchedule {
+  const points=list(raw,'控制日程',1,steps,(one)=>{
+    const d=object(one,['step','controls']);
+    // step===steps 是“全程不启用该日程”的哨兵，构造日程时会被跳过。
+    return {step:integer(d.step,'日程步号',0,steps),controls:controls(d.controls)};
+  });
+  const seen=new Set<number>();
+  for(const p of points) need(!seen.has(p.step),'控制日程步号重复');
+  return points.filter(p=>p.step<steps).sort((a,b)=>a.step-b.step);
+}
+
+/** 取某一步实际生效的控制参数；无日程时返回基线。 */
+export function controlsAt(task:Scenario,step:number):Controls {
+  const schedule=task.controlSchedule;
+  if(!schedule) return task.controls;
+  let active=task.controls;
+  for(const point of schedule) {
+    if(point.step<=step) active=point.controls; else break;
+  }
+  return active;
+}
+
 export function document(s:Scenario) {
-  return {
+  const base:Record<string,unknown>={
     label:s.label,grid:s.mesh.document(),mass:[...s.initial],
     steps:s.steps.map(step=>({
       dx:[...step.motion.dx],dy:[...step.motion.dy],surface:[...step.air.surface],
@@ -88,4 +117,7 @@ export function document(s:Scenario) {
     })),
     controls:s.controls,options:s.options,
   };
+  if(s.controlSchedule)
+    base.controlSchedule=s.controlSchedule.map(p=>({step:p.step,controls:p.controls}));
+  return base;
 }
